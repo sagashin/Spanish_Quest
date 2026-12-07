@@ -2,7 +2,7 @@
 <html lang="ja" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Vamos! Quest — 13歳からのスペイン語冒険クエスト 🇪🇸⚽</title>
   <!-- Tailwind CSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -33,11 +33,13 @@
           + '<div style="font-size:32px;margin-bottom:8px;">⚠️</div>'
           + '<h2 style="margin:0 0 8px;color:#f87171;font-size:18px;font-weight:900;">アプリの読み込み中にエラーが発生しました</h2>'
           + '<p style="margin:0 0 12px;font-size:12px;color:#94a3b8;">スクリプトの実行で問題が発生しました。ブラウザのキャッシュをクリアするか、以下をクリックして初期化してください。</p>'
-          + '<pre style="background:#020617;padding:12px;border-radius:12px;font-size:11px;overflow:auto;color:#fca5a5;border:1px solid rgba(239,68,68,0.3);">' + (e.message || e) + '</pre>'
+          + '<pre id="boot-err-msg" style="background:#020617;padding:12px;border-radius:12px;font-size:11px;overflow:auto;color:#fca5a5;border:1px solid rgba(239,68,68,0.3);"></pre>'
           + '<div style="margin-top:16px;display:flex;gap:8px;">'
           + '<button onclick="location.reload();" style="flex:1;padding:10px 16px;background:#38bdf8;color:#0f172a;border:none;border-radius:12px;font-weight:900;cursor:pointer;">再読み込み</button>'
           + '<button onclick="localStorage.clear();location.reload();" style="flex:1;padding:10px 16px;background:#ef4444;color:white;border:none;border-radius:12px;font-weight:900;cursor:pointer;">データ初期化</button>'
           + '</div></div>';
+        var preEl = document.getElementById('boot-err-msg');
+        if (preEl) preEl.textContent = String((e && e.message) || e || 'Unknown error');
       }
     });
   </script>

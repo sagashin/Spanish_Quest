@@ -80,11 +80,16 @@
     }
   }
 
-  // Pick best Spanish voice available
+  let currentUtterance = null;
+
+  // Pick best Spanish voice available (prefer localService for lower latency)
   function getSpanishVoice() {
     if (!('speechSynthesis' in window)) return null;
     const voices = window.speechSynthesis.getVoices() || [];
     return (
+      voices.find(v => v.lang === 'es-ES' && v.localService && /Monica|Paulina|Jorge|Google|Microsoft/i.test(v.name)) ||
+      voices.find(v => v.lang === 'es-ES' && v.localService) ||
+      voices.find(v => v.lang && v.lang.toLowerCase().startsWith('es') && v.localService) ||
       voices.find(v => v.lang === 'es-ES' && /Monica|Paulina|Jorge|Google|Microsoft/i.test(v.name)) ||
       voices.find(v => v.lang === 'es-ES') ||
       voices.find(v => v.lang && v.lang.toLowerCase().startsWith('es')) ||
@@ -106,9 +111,12 @@
       return;
     }
     try {
-      window.speechSynthesis.cancel();
+      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+        window.speechSynthesis.cancel();
+      }
       const cleanText = String(text).replace(/[¡¿]/g, '').trim();
       const utter = new SpeechSynthesisUtterance(cleanText);
+      currentUtterance = utter;
       utter.lang = 'es-ES';
       utter.rate = rate;
       utter.pitch = 1.02;
@@ -116,12 +124,17 @@
       if (esVoice) utter.voice = esVoice;
 
       if (onStart) utter.onstart = onStart;
-      if (onEnd) {
-        utter.onend = onEnd;
-        utter.onerror = onEnd;
-      }
+      utter.onend = () => {
+        if (currentUtterance === utter) currentUtterance = null;
+        if (onEnd) onEnd();
+      };
+      utter.onerror = () => {
+        if (currentUtterance === utter) currentUtterance = null;
+        if (onEnd) onEnd();
+      };
       window.speechSynthesis.speak(utter);
     } catch (e) {
+      currentUtterance = null;
       if (onEnd) onEnd();
     }
   }
@@ -146,13 +159,38 @@
       .trim();
   }
 
+  function toSpanishPhonetic(word) {
+    return String(word || '')
+      .replace(/^h+/, '') // silent leading h (hola -> ola)
+      .replace(/v/g, 'b')  // Spanish b/v merge (vamos -> bamos)
+      .replace(/ll/g, 'y');
+  }
+
+  function levenshteinDistance(a, b) {
+    const m = a.length;
+    const n = b.length;
+    if (m === 0) return n;
+    if (n === 0) return m;
+    const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+    for (let i = 0; i <= m; i++) dp[i][0] = i;
+    for (let j = 0; j <= n; j++) dp[0][j] = j;
+    for (let i = 1; i <= m; i++) {
+      for (let j = 1; j <= n; j++) {
+        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+        dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+      }
+    }
+    return dp[m][n];
+  }
+
   // Evaluate similarity between target Spanish and recognized transcript
   function evaluatePronunciation(targetSpanish, recognizedText) {
     const targetNorm = normalizeSpanish(targetSpanish);
     const recNorm = normalizeSpanish(recognizedText);
     if (!recNorm) return { isMatch: false, score: 0 };
 
-    if (recNorm.includes(targetNorm) || targetNorm.includes(recNorm)) {
+    const minCoverLen = Math.max(3, Math.floor(targetNorm.length * 0.6));
+    if (recNorm.includes(targetNorm) || (targetNorm.includes(recNorm) && recNorm.length >= minCoverLen)) {
       return { isMatch: true, score: 100 };
     }
 
@@ -161,42 +199,53 @@
 
     let matchedWords = 0;
     targetWords.forEach(tw => {
+      const twPhon = toSpanishPhonetic(tw);
+      const maxDist = Math.max(1, Math.floor(twPhon.length * 0.35));
       const hit = recWords.some(rw => {
         if (rw === tw) return true;
-        // Allow small 1-2 char difference for longer words
-        if (tw.length >= 4 && (rw.startsWith(tw.slice(0, 3)) || tw.startsWith(rw.slice(0, 3)))) {
-          return true;
-        }
-        return false;
+        const rwPhon = toSpanishPhonetic(rw);
+        if (rwPhon === twPhon) return true;
+        return levenshteinDistance(twPhon, rwPhon) <= maxDist;
       });
       if (hit) matchedWords++;
     });
 
     const ratio = targetWords.length > 0 ? matchedWords / targetWords.length : 0;
     const score = Math.round(ratio * 100);
-    // Beginner-friendly threshold: >= 50% words matched or single word starts same
-    const isMatch = score >= 50 || (targetWords.length === 1 && recWords.some(w => w[0] === targetWords[0][0]));
+    const isMatch = score >= 50;
     return { isMatch, score: Math.max(score, isMatch ? 75 : score) };
   }
 
   let activeRecognition = null;
+  let recognitionTimeoutId = null;
+
+  function stopSpeechRecognition() {
+    if (recognitionTimeoutId) {
+      clearTimeout(recognitionTimeoutId);
+      recognitionTimeoutId = null;
+    }
+    if (activeRecognition) {
+      const recToStop = activeRecognition;
+      activeRecognition = null;
+      try {
+        recToStop.abort();
+      } catch (e) {}
+    }
+  }
 
   // Start Web Speech API SpeechRecognition
   function startSpeechRecognition({ onResult, onError, onEnd }) {
     // 1. Cancel any active speech synthesis so audio session is freed for recording
     if ('speechSynthesis' in window) {
       try {
-        window.speechSynthesis.cancel();
+        if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+          window.speechSynthesis.cancel();
+        }
       } catch (e) {}
     }
 
-    // 2. Abort any previous recognition instance
-    if (activeRecognition) {
-      try {
-        activeRecognition.abort();
-      } catch (e) {}
-      activeRecognition = null;
-    }
+    // 2. Abort any previous recognition instance safely
+    stopSpeechRecognition();
 
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRec) {
@@ -210,8 +259,23 @@
       recognition.maxAlternatives = 3;
 
       activeRecognition = recognition;
+      let settled = false;
+
+      recognitionTimeoutId = setTimeout(() => {
+        if (activeRecognition !== recognition || settled) return;
+        settled = true;
+        stopSpeechRecognition();
+        if (onError) onError('🎙️ マイクが応答しませんでした。もう一度試すか「タップでクリア」を使ってね！');
+        if (onEnd) onEnd();
+      }, 10000);
 
       recognition.onresult = (event) => {
+        if (activeRecognition !== recognition || settled) return;
+        settled = true;
+        if (recognitionTimeoutId) {
+          clearTimeout(recognitionTimeoutId);
+          recognitionTimeoutId = null;
+        }
         const alternatives = [];
         for (let i = 0; i < event.results[0].length; i++) {
           alternatives.push(event.results[0][i].transcript);
@@ -220,6 +284,12 @@
       };
 
       recognition.onerror = (event) => {
+        if (activeRecognition !== recognition || settled) return;
+        settled = true;
+        if (recognitionTimeoutId) {
+          clearTimeout(recognitionTimeoutId);
+          recognitionTimeoutId = null;
+        }
         let msg = 'うまく聞き取れませんでした。もう一度マイクを押すか「タップでクリア」を使ってね！';
         if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
           msg = '⚠️ マイクの利用が許可されていません。ブラウザのアドレスバー横の設定（またはスマホ本体の設定）でマイクを「許可」にしてください。';
@@ -234,14 +304,19 @@
       };
 
       recognition.onend = () => {
+        if (activeRecognition !== recognition) return;
         activeRecognition = null;
+        if (recognitionTimeoutId) {
+          clearTimeout(recognitionTimeoutId);
+          recognitionTimeoutId = null;
+        }
         if (onEnd) onEnd();
       };
 
       recognition.start();
       return recognition;
     } catch (err) {
-      activeRecognition = null;
+      stopSpeechRecognition();
       if (onError) onError('音声認識を開始できませんでした。「タップでクリア」を使ってね！');
       return null;
     }
@@ -253,6 +328,7 @@
     normalizeSpanish,
     evaluatePronunciation,
     startSpeechRecognition,
+    stopSpeechRecognition,
     isRecognitionSupported: () => Boolean(window.SpeechRecognition || window.webkitSpeechRecognition)
   };
 })();

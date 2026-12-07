@@ -182,7 +182,7 @@ function DashboardView({ state, stats, onSelectCategoryStage, onStartReview, onN
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-red-500/20 border border-red-500/40 text-xs font-bold text-amber-300 mb-2">
               <span>🇪🇸 SPAIN EXPEDITION</span>
               <span className="text-white/40">|</span>
-              <span>MODEL: {state.geminiModel || 'gemini-3.8-flash'}</span>
+              <span className="text-white">🎯 今日の目標: 1ステージ＋復習</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
               ¡Hola, <span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-300 to-rose-400">{state.playerName}</span>! ⚽
@@ -528,6 +528,8 @@ function QuestModeView({ state, initialSelection, onUpdateState, onGoToCollectio
   );
   const [activeQuest, setActiveQuest] = useState(null);
   const [questionState, setQuestionState] = useState(null);
+  const [showHints, setShowHints] = useState(true);
+  const micSupported = useMemo(() => window.VAMOS_SPEECH.isRecognitionSupported(), []);
 
   useEffect(() => {
     if (initialSelection && initialSelection.category && initialSelection.stage) {
@@ -593,6 +595,7 @@ function QuestModeView({ state, initialSelection, onUpdateState, onGoToCollectio
   }
 
   function initQuestionInteraction(q, shouldSpeak) {
+    setShowHints(q.type !== 'listening');
     setQuestionState({
       selectedBlocks: [],
       selectedOptionId: null,
@@ -649,6 +652,15 @@ function QuestModeView({ state, initialSelection, onUpdateState, onGoToCollectio
 
   function handleStartMic() {
     if (!questionState || questionState.isSubmitted) return;
+    if (questionState.isListeningMic) {
+      window.VAMOS_SPEECH.stopSpeechRecognition();
+      setQuestionState(prev => ({
+        ...prev,
+        isListeningMic: false,
+        micMessage: '🛑 音声認識をキャンセルしました。もう一度押して話せるよ！'
+      }));
+      return;
+    }
     const currentQ = activeQuest.questions[activeQuest.currentIndex];
 
     setQuestionState(prev => ({
@@ -690,10 +702,11 @@ function QuestModeView({ state, initialSelection, onUpdateState, onGoToCollectio
 
   function handleTapClearSpeaking() {
     if (!questionState || questionState.isSubmitted) return;
+    window.VAMOS_SPEECH.stopSpeechRecognition();
     const currentQ = activeQuest.questions[activeQuest.currentIndex];
-    window.VAMOS_SPEECH.speakSpanish(currentQ.phrase.spanish);
     setQuestionState(prev => ({
       ...prev,
+      isListeningMic: false,
       recognizedText: currentQ.phrase.spanish,
       pronunciationScore: 100,
       micMessage: '✨ タップでクリア！ネイティブ発音をしっかりイメージできたね！'
@@ -704,7 +717,11 @@ function QuestModeView({ state, initialSelection, onUpdateState, onGoToCollectio
   function finalizeQuestionResult(isCorrect) {
     const currentQ = activeQuest.questions[activeQuest.currentIndex];
     window.VAMOS_SPEECH.playSfx(isCorrect ? 'correct' : 'wrong', state.soundEnabled);
-    window.VAMOS_SPEECH.speakSpanish(currentQ.phrase.spanish);
+    if (state.autoSpeak) {
+      setTimeout(() => {
+        window.VAMOS_SPEECH.speakSpanish(currentQ.phrase.spanish);
+      }, 250);
+    }
 
     const xpDelta = isCorrect ? 25 : 10;
     onUpdateState(prev => {
@@ -721,6 +738,7 @@ function QuestModeView({ state, initialSelection, onUpdateState, onGoToCollectio
   }
 
   function handleNextQuestion() {
+    window.VAMOS_SPEECH.stopSpeechRecognition();
     const nextIdx = activeQuest.currentIndex + 1;
     if (nextIdx >= activeQuest.questions.length) {
       window.VAMOS_SPEECH.playSfx('fanfare', state.soundEnabled);
@@ -954,16 +972,45 @@ function QuestModeView({ state, initialSelection, onUpdateState, onGoToCollectio
                 : 'お手本を聞いてスペイン語を発音しよう！'}
             </span>
             {currentQ.type === 'chunk' ? (
-              <h2 className="text-xl sm:text-2xl font-black text-white mt-2">
-                {'「' + phrase.japanese + '」'}
-              </h2>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <h2 className="text-xl sm:text-2xl font-black text-white">
+                  {'「' + phrase.japanese + '」'}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setShowHints(prev => !prev)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/15 text-[11px] font-bold text-amber-300 transition"
+                >
+                  {showHints ? '🙈 ルビを隠す' : '👁️ ルビ・ヒント表示'}
+                </button>
+              </div>
+            ) : currentQ.type === 'listening' ? (
+              <div className="mt-2 space-y-2">
+                {showHints || (questionState && questionState.isSubmitted) ? (
+                  <div>
+                    <div className="text-xs font-bold text-amber-300 tracking-wide">{kanaGuide}</div>
+                    <h2 className="text-2xl sm:text-3xl font-black text-white font-sport">{phrase.spanish}</h2>
+                  </div>
+                ) : (
+                  <div className="rounded-xl bg-slate-950/70 border border-white/10 px-3.5 py-2.5 text-xs font-bold text-slate-300">
+                    🎧 音声をよく聞いて意味を選ぼう！（文字ヒントは隠れています）
+                  </div>
+                )}
+                {!(questionState && questionState.isSubmitted) && (
+                  <button
+                    type="button"
+                    onClick={() => setShowHints(prev => !prev)}
+                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/15 text-[11px] font-bold text-amber-300 transition"
+                  >
+                    {showHints ? '🙈 文字ヒントを隠す' : '👁️ スペイン語・ルビを見る'}
+                  </button>
+                )}
+              </div>
             ) : (
               <div className="mt-2">
                 <div className="text-xs font-bold text-amber-300 tracking-wide">{kanaGuide}</div>
                 <h2 className="text-2xl sm:text-3xl font-black text-white font-sport">{phrase.spanish}</h2>
-                {currentQ.type === 'speaking' && (
-                  <div className="text-sm text-slate-300 mt-1">{'意味：' + phrase.japanese}</div>
-                )}
+                <div className="text-sm text-slate-300 mt-1">{'意味：' + phrase.japanese}</div>
               </div>
             )}
           </div>
@@ -989,7 +1036,9 @@ function QuestModeView({ state, initialSelection, onUpdateState, onGoToCollectio
           <div className="space-y-5">
             <div className="text-xs text-slate-400 flex flex-wrap items-center justify-between gap-2">
               <span>💡 単語ブロックをタップするとスペイン語発音が鳴るよ！</span>
-              <span className="text-amber-300 font-bold">{'発音ガイド: ' + kanaGuide}</span>
+              {(showHints || questionState.isSubmitted) && (
+                <span className="text-amber-300 font-bold">{'発音ガイド: ' + kanaGuide}</span>
+              )}
             </div>
 
             <div className="min-h-[84px] rounded-2xl bg-slate-950/90 border-2 border-dashed border-white/15 p-3.5 flex flex-wrap items-center gap-2.5">
@@ -1005,9 +1054,11 @@ function QuestModeView({ state, initialSelection, onUpdateState, onGoToCollectio
                     disabled={questionState.isSubmitted}
                     className="chunk-btn px-4 py-2 rounded-xl bg-gradient-to-b from-amber-400 to-amber-500 text-slate-950 font-black text-sm flex flex-col items-center"
                   >
-                    <span className="text-[10px] font-bold text-slate-800 leading-none mb-0.5">
-                      {formatWordRuby(phrase.wordRubies?.[block.text], questionState.isSubmitted)}
-                    </span>
+                    {(showHints || questionState.isSubmitted) && (
+                      <span className="text-[10px] font-bold text-slate-800 leading-none mb-0.5">
+                        {formatWordRuby(phrase.wordRubies?.[block.text], questionState.isSubmitted)}
+                      </span>
+                    )}
                     <span className="font-sport">{block.text}</span>
                   </button>
                 ))
@@ -1029,9 +1080,11 @@ function QuestModeView({ state, initialSelection, onUpdateState, onGoToCollectio
                         : 'bg-slate-800 hover:bg-slate-700 text-white border-white/15')
                     }
                   >
-                    <span className="text-[10px] font-bold text-amber-300/90 leading-none mb-0.5">
-                      {formatWordRuby(phrase.wordRubies?.[block.text], questionState.isSubmitted)}
-                    </span>
+                    {(showHints || questionState.isSubmitted) && (
+                      <span className="text-[10px] font-bold text-amber-300/90 leading-none mb-0.5">
+                        {formatWordRuby(phrase.wordRubies?.[block.text], questionState.isSubmitted)}
+                      </span>
+                    )}
                     <span className="font-sport">{block.text}</span>
                   </button>
                 );
@@ -1095,10 +1148,17 @@ function QuestModeView({ state, initialSelection, onUpdateState, onGoToCollectio
               <div className="text-lg sm:text-xl font-black text-amber-300 mt-0.5">{kanaGuide}</div>
             </div>
 
+            {!micSupported && !questionState.isSubmitted && (
+              <div className="rounded-2xl bg-sky-500/15 border border-sky-400/30 p-3 text-xs font-bold text-sky-200 max-w-md mx-auto">
+                ℹ️ お使いのブラウザはマイク音声認識に非対応です。下の「タップで発音クリア」ボタンで学習を進められるよ！
+              </div>
+            )}
+
             <div className="flex flex-col items-center gap-3">
               <button
                 onClick={handleStartMic}
-                disabled={questionState.isSubmitted || questionState.isListeningMic}
+                disabled={questionState.isSubmitted}
+                aria-label={questionState.isListeningMic ? '音声認識をキャンセル' : 'マイクで発音する'}
                 className={
                   'w-20 h-20 rounded-full flex items-center justify-center text-white shadow-xl transition ' +
                   (questionState.isListeningMic
@@ -1112,7 +1172,7 @@ function QuestModeView({ state, initialSelection, onUpdateState, onGoToCollectio
               </button>
               <div className="text-xs font-bold text-slate-300">
                 {questionState.isListeningMic
-                  ? '🔴 マイクに向かってスペイン語を話してね...'
+                  ? '🔴 録音中...（もう一度タップでキャンセル）'
                   : 'マイクボタンを押して発音してみよう！'}
               </div>
             </div>
@@ -1174,9 +1234,63 @@ function QuestModeView({ state, initialSelection, onUpdateState, onGoToCollectio
   );
 }
 
-// ==================== 3. GEMINI AI INFINITE ROLEPLAY CHAT VIEW ====================
+// ==================== 3. GEMINI AI INFINITE ROLEPLAY & OFFLINE STORY VIEW ====================
 function AiRoleplayChatView({ state, onUpdateState, onOpenApiSettings }) {
   const personas = window.VAMOS_GEMINI.ROLEPLAY_PERSONAS;
+  const offlineStories = window.VAMOS_DATA.roleplays || [];
+
+  const [chatMode, setChatMode] = useState(() =>
+    state.geminiApiKey && state.geminiApiKey.trim() ? 'ai' : 'story'
+  );
+  const [selectedStoryId, setSelectedStoryId] = useState(
+    (offlineStories[0] && offlineStories[0].id) || 'rp_soccer'
+  );
+  const [storyTurnIdx, setStoryTurnIdx] = useState(0);
+  const [storySelectedOpt, setStorySelectedOpt] = useState(null);
+  const [storyCompleted, setStoryCompleted] = useState(false);
+
+  const currentStory = offlineStories.find(s => s.id === selectedStoryId) || offlineStories[0];
+
+  function handleSelectStory(storyId) {
+    setSelectedStoryId(storyId);
+    setStoryTurnIdx(0);
+    setStorySelectedOpt(null);
+    setStoryCompleted(false);
+    const st = offlineStories.find(s => s.id === storyId);
+    if (st && st.turns && st.turns[0] && state.autoSpeak) {
+      window.VAMOS_SPEECH.speakSpanish(st.turns[0].partnerSpanish);
+    }
+  }
+
+  function handleSelectStoryOption(opt) {
+    if (!currentStory || storyCompleted) return;
+    setStorySelectedOpt(opt);
+    window.VAMOS_SPEECH.playSfx(opt.correct ? 'correct' : 'wrong', state.soundEnabled);
+    if (state.autoSpeak) {
+      setTimeout(() => window.VAMOS_SPEECH.speakSpanish(opt.spanish), 220);
+    }
+  }
+
+  function handleAdvanceStory() {
+    if (!currentStory) return;
+    const nextIdx = storyTurnIdx + 1;
+    if (nextIdx >= currentStory.turns.length) {
+      window.VAMOS_SPEECH.playSfx('fanfare', state.soundEnabled);
+      const bonusXp = currentStory.xpReward || 120;
+      onUpdateState(prev => window.VAMOS_STORAGE.touchStudyStreak({
+        ...prev,
+        xp: (prev.xp || 0) + bonusXp
+      }));
+      setStoryCompleted(true);
+    } else {
+      setStoryTurnIdx(nextIdx);
+      setStorySelectedOpt(null);
+      if (state.autoSpeak && currentStory.turns[nextIdx]) {
+        window.VAMOS_SPEECH.speakSpanish(currentStory.turns[nextIdx].partnerSpanish);
+      }
+    }
+  }
+
   const [selectedPersonaId, setSelectedPersonaId] = useState('mateo');
   const currentPersona = personas.find(p => p.id === selectedPersonaId) || personas[0];
 
@@ -1239,18 +1353,17 @@ function AiRoleplayChatView({ state, onUpdateState, onOpenApiSettings }) {
     const categoryByPersona =
       selectedPersonaId === 'mateo' ? 'soccer' : selectedPersonaId === 'carlos' ? 'food' : 'greetings';
 
-    let isDuplicate = false;
-    onUpdateState(prev => {
-      const res = window.VAMOS_STORAGE.addCustomPhrase(prev, {
-        spanish: item.spanish,
-        pronunciation: item.pronunciation || '',
-        japanese: item.japanese || 'AI会話で保存したフレーズ',
-        category: categoryByPersona,
-        tip: currentPersona.name + 'とのAIロールプレイ会話から登録したフレーズ！'
-      });
-      isDuplicate = res.isDuplicate;
-      return res.state;
-    });
+    const existingAll = window.VAMOS_STORAGE.getAllPhrases(state);
+    const normTarget = String(item.spanish || '').trim().toLowerCase();
+    const isDuplicate = existingAll.some(p => p.spanish.trim().toLowerCase() === normTarget);
+
+    onUpdateState(prev => window.VAMOS_STORAGE.addCustomPhrase(prev, {
+      spanish: item.spanish,
+      pronunciation: item.pronunciation || '',
+      japanese: item.japanese || 'AI会話で保存したフレーズ',
+      category: categoryByPersona,
+      tip: currentPersona.name + 'とのAIロールプレイ会話から登録したフレーズ！'
+    }).state);
     window.VAMOS_SPEECH.playSfx('correct', state.soundEnabled);
     showToast(
       isDuplicate
@@ -1336,7 +1449,12 @@ function AiRoleplayChatView({ state, onUpdateState, onOpenApiSettings }) {
   }
 
   function handleVoiceInput() {
-    if (isListeningMic || isLoading) return;
+    if (isLoading) return;
+    if (isListeningMic) {
+      window.VAMOS_SPEECH.stopSpeechRecognition();
+      setIsListeningMic(false);
+      return;
+    }
     setIsListeningMic(true);
     setErrorBanner('');
 
@@ -1380,6 +1498,192 @@ function AiRoleplayChatView({ state, onUpdateState, onOpenApiSettings }) {
     window.VAMOS_SPEECH.speakSpanish(p.initialTurn.ai_spanish);
   }
 
+  if (chatMode === 'story' && currentStory) {
+    const turn = currentStory.turns[storyTurnIdx] || currentStory.turns[0];
+    return (
+      <div className="max-w-3xl mx-auto space-y-4 pb-8 animate-pop">
+        <div className="rounded-3xl bg-slate-900/95 border border-white/10 p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-extrabold uppercase tracking-wider text-amber-400">
+                CONVERSATION PRACTICE
+              </span>
+              <h1 className="text-xl sm:text-2xl font-black text-white">会話ロールプレイ 🗣️</h1>
+            </div>
+            <div className="inline-flex rounded-2xl bg-slate-950 p-1 border border-white/10">
+              <button
+                type="button"
+                onClick={() => setChatMode('story')}
+                className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-black text-xs shadow"
+              >
+                📖 ストーリー (API不要)
+              </button>
+              <button
+                type="button"
+                onClick={() => setChatMode('ai')}
+                className="px-3 py-1.5 rounded-xl text-slate-300 hover:text-white font-bold text-xs"
+              >
+                🤖 AIフリートーク
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {offlineStories.map(st => {
+              const active = st.id === currentStory.id;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => handleSelectStory(st.id)}
+                  className={
+                    'p-3 rounded-2xl border text-left transition flex items-start gap-2.5 ' +
+                    (active
+                      ? 'bg-gradient-to-br from-rose-600/30 to-amber-500/20 border-amber-400/60 text-white'
+                      : 'bg-slate-950/80 border-white/10 text-slate-300 hover:border-white/25')
+                  }
+                >
+                  <span className="text-2xl shrink-0">{st.partnerAvatar}</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-black truncate">{st.title}</div>
+                    <div className="text-[11px] text-slate-400 truncate">{st.partnerName}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {storyCompleted ? (
+          <div className="rounded-3xl bg-slate-900/95 border border-amber-400/40 p-6 sm:p-8 text-center space-y-5 animate-pop shadow-2xl">
+            <div className="text-5xl">🏆</div>
+            <h2 className="text-2xl font-black text-white">シナリオクリア！！</h2>
+            <p className="text-sm text-slate-300">
+              「{currentStory.title}」をやりきった！現地でもこの流れで自信を持って話そう！
+            </p>
+            <div className="inline-block rounded-2xl bg-slate-950/90 border border-amber-400/30 px-6 py-3">
+              <div className="text-xs text-slate-400 font-bold">シナリオ達成ボーナス</div>
+              <div className="text-2xl font-black text-amber-300 font-sport mt-0.5">{'+' + (currentStory.xpReward || 120) + ' XP'}</div>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
+              <button
+                type="button"
+                onClick={() => handleSelectStory(currentStory.id)}
+                className="px-5 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-white font-black text-xs"
+              >
+                🔄 もう一度プレイ
+              </button>
+              <button
+                type="button"
+                onClick={() => setChatMode('ai')}
+                className="px-5 py-3 rounded-2xl bg-gradient-to-r from-rose-600 to-amber-500 text-white font-black text-xs shadow-lg"
+              >
+                🤖 AIフリートークにも挑戦する →
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="rounded-3xl bg-slate-900/95 border border-white/10 p-5 space-y-5 shadow-2xl">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
+              <div className="flex items-center gap-2.5">
+                <span className="text-2xl">{currentStory.partnerAvatar}</span>
+                <div>
+                  <div className="text-xs font-black text-amber-300">{currentStory.partnerName}</div>
+                  <div className="text-[11px] text-slate-400">{currentStory.location}</div>
+                </div>
+              </div>
+              <span className="text-xs font-black px-3 py-1 rounded-full bg-white/10 text-amber-300">
+                {'TURN ' + (storyTurnIdx + 1) + ' / ' + currentStory.turns.length}
+              </span>
+            </div>
+
+            {/* Partner Speech Bubble */}
+            <div className="rounded-2xl bg-slate-950/90 border border-white/15 p-4 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-amber-300">{turn.partnerKana}</span>
+                <button
+                  type="button"
+                  onClick={() => window.VAMOS_SPEECH.speakSpanish(turn.partnerSpanish)}
+                  className="px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 font-black text-xs flex items-center gap-1"
+                >
+                  <Icon name="Volume2" className="w-3.5 h-3.5" />
+                  <span>聞く</span>
+                </button>
+              </div>
+              <div className="text-lg sm:text-xl font-black text-white font-sport">{turn.partnerSpanish}</div>
+              <div className="text-xs text-slate-300">{'🇯🇵 ' + turn.partnerJapanese}</div>
+            </div>
+
+            <div className="text-xs font-bold text-sky-300 bg-sky-500/10 border border-sky-500/30 rounded-xl px-3.5 py-2.5">
+              {'💡 ミッション: ' + turn.hint}
+            </div>
+
+            {/* 3 Reply Options */}
+            <div className="space-y-2.5">
+              {turn.options.map((opt, i) => {
+                const isPicked = storySelectedOpt && storySelectedOpt.spanish === opt.spanish;
+                let cls = 'bg-slate-950/85 border-white/10 hover:border-amber-400/50';
+                if (isPicked) {
+                  cls = opt.correct
+                    ? 'bg-emerald-500/20 border-emerald-400'
+                    : 'bg-rose-500/20 border-rose-400';
+                }
+                return (
+                  <div
+                    key={i}
+                    className={'rounded-2xl border-2 p-3.5 flex items-center justify-between gap-3 transition ' + cls}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleSelectStoryOption(opt)}
+                      className="flex-1 text-left min-w-0"
+                    >
+                      <div className="text-[11px] font-bold text-amber-300">{opt.kana}</div>
+                      <div className="text-sm sm:text-base font-black text-white font-sport">{opt.spanish}</div>
+                      <div className="text-xs text-slate-300 mt-0.5">{opt.japanese}</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => window.VAMOS_SPEECH.speakSpanish(opt.spanish)}
+                      className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 shrink-0"
+                      aria-label="発音を聞く"
+                    >
+                      <Icon name="Volume2" className="w-4 h-4" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            {storySelectedOpt && (
+              <div
+                className={
+                  'rounded-2xl p-4 border space-y-3 animate-pop ' +
+                  (storySelectedOpt.correct
+                    ? 'bg-emerald-500/15 border-emerald-400/50'
+                    : 'bg-rose-500/15 border-rose-400/50')
+                }
+              >
+                <div className={'text-xs sm:text-sm font-black ' + (storySelectedOpt.correct ? 'text-emerald-300' : 'text-rose-300')}>
+                  {storySelectedOpt.feedback}
+                </div>
+                {storySelectedOpt.correct && (
+                  <button
+                    type="button"
+                    onClick={handleAdvanceStory}
+                    className="w-full py-3 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-black text-sm shadow-lg"
+                  >
+                    {storyTurnIdx + 1 >= currentStory.turns.length ? 'ミッション完了！報酬を受け取る 🏆' : '次の会話へ進む →'}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-3xl mx-auto space-y-4 pb-8 animate-pop">
       {/* Top Persona Selector */}
@@ -1393,18 +1697,34 @@ function AiRoleplayChatView({ state, onUpdateState, onOpenApiSettings }) {
               無限フリー・ロールプレイ 🗣️
             </h1>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-2xl bg-slate-950 p-1 border border-white/10">
+              <button
+                type="button"
+                onClick={() => setChatMode('story')}
+                className="px-2.5 py-1 rounded-xl text-slate-300 hover:text-white font-bold text-xs"
+              >
+                📖 ストーリー
+              </button>
+              <button
+                type="button"
+                onClick={() => setChatMode('ai')}
+                className="px-2.5 py-1 rounded-xl bg-gradient-to-r from-rose-600 to-amber-500 text-white font-black text-xs shadow"
+              >
+                🤖 AIトーク
+              </button>
+            </div>
             <button
               onClick={handleResetConversation}
               className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-300 border border-white/10"
             >
-              🔄 会話を最初から
+              🔄 最初から
             </button>
             <button
               onClick={onOpenApiSettings}
               className="px-3 py-1.5 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 text-xs font-black text-amber-300 border border-amber-400/30"
             >
-              {'⚙️ API設定 (' + (state.geminiModel || 'gemini-3.8-flash') + ')'}
+              {'⚙️ API設定'}
             </button>
           </div>
         </div>
@@ -1467,7 +1787,7 @@ function AiRoleplayChatView({ state, onUpdateState, onOpenApiSettings }) {
       ) : null}
 
       {/* LINE-Style Chat Window */}
-      <div className="rounded-3xl bg-slate-950/85 border border-white/10 p-4 sm:p-5 space-y-4 max-h-[420px] overflow-y-auto">
+      <div className="rounded-3xl bg-slate-950/85 border border-white/10 p-4 sm:p-5 space-y-4 max-h-[52dvh] min-h-[260px] overflow-y-auto">
         {activeSession.messages.map(msg => {
           const isAi = msg.sender === 'ai';
           return (
@@ -1621,7 +1941,8 @@ function AiRoleplayChatView({ state, onUpdateState, onOpenApiSettings }) {
                 ? 'bg-red-600 text-white border-red-400 animate-mic'
                 : 'bg-slate-800 hover:bg-slate-700 text-amber-300 border-white/15')
             }
-            title="マイクでスペイン語音声入力"
+            aria-label={isListeningMic ? '音声入力をキャンセル' : 'マイクでスペイン語音声入力'}
+            title={isListeningMic ? 'タップでキャンセル' : 'マイクでスペイン語音声入力'}
           >
             <Icon name="Mic" className="w-5 h-5" />
           </button>
@@ -1702,14 +2023,11 @@ function VocabAndAiDictView({ state, stats, initialMode, onClearInitialMode, onU
 
   function handleSaveGeneratedPhrase() {
     if (!generatedPreview) return;
-    let addedName = generatedPreview.spanish;
-    let wasDuplicate = false;
-    onUpdateState(prev => {
-      const res = window.VAMOS_STORAGE.addCustomPhrase(prev, generatedPreview);
-      addedName = (res.addedPhrase && res.addedPhrase.spanish) || generatedPreview.spanish;
-      wasDuplicate = res.isDuplicate;
-      return res.state;
-    });
+    const normTarget = String(generatedPreview.spanish || '').trim().toLowerCase();
+    const wasDuplicate = allPhrases.some(p => p.spanish.trim().toLowerCase() === normTarget);
+    const addedName = generatedPreview.spanish;
+
+    onUpdateState(prev => window.VAMOS_STORAGE.addCustomPhrase(prev, generatedPreview).state);
     window.VAMOS_SPEECH.playSfx('fanfare', state.soundEnabled);
     setAddedToast(
       wasDuplicate
@@ -2321,7 +2639,8 @@ function SettingsView({ state, onUpdateState }) {
 
   function handleExportJsonFile() {
     try {
-      const jsonStr = JSON.stringify(state, null, 2);
+      const { geminiApiKey, ...safeState } = state;
+      const jsonStr = JSON.stringify(safeState, null, 2);
       const blob = new Blob([jsonStr], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -2331,7 +2650,7 @@ function SettingsView({ state, onUpdateState }) {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      setStatusMsg('✅ 学習データのJSONファイルをダウンロードしました！');
+      setStatusMsg('✅ 学習データのJSONファイルをダウンロードしました！（※APIキーは安全のため除外されています）');
     } catch (e) {
       setStatusMsg('⚠️ エクスポートに失敗しました。');
     }
@@ -2339,9 +2658,10 @@ function SettingsView({ state, onUpdateState }) {
 
   function handleCopyJson() {
     try {
-      const jsonStr = JSON.stringify(state, null, 2);
+      const { geminiApiKey, ...safeState } = state;
+      const jsonStr = JSON.stringify(safeState, null, 2);
       navigator.clipboard.writeText(jsonStr);
-      setStatusMsg('✅ JSONバックアップデータをクリップボードにコピーしました！');
+      setStatusMsg('✅ JSONバックアップデータをコピーしました！（※APIキーは安全のため除外されています）');
     } catch (e) {
       setStatusMsg('⚠️ コピーできませんでした。JSONファイル保存をご利用ください。');
     }
@@ -2365,6 +2685,12 @@ function SettingsView({ state, onUpdateState }) {
         return;
       }
       const normalized = window.VAMOS_STORAGE.normalizeState(parsed);
+      normalized.customPhrases = (normalized.customPhrases || []).filter(
+        p => p && typeof p === 'object' && typeof p.spanish === 'string' && p.spanish.trim() && typeof p.japanese === 'string' && p.japanese.trim()
+      );
+      if (!normalized.geminiApiKey && state.geminiApiKey) {
+        normalized.geminiApiKey = state.geminiApiKey;
+      }
       onUpdateState(normalized);
       setNameInput(normalized.playerName || 'Leo');
       setApiKeyInput(normalized.geminiApiKey || '');
@@ -2736,7 +3062,7 @@ function App() {
       </main>
 
       {/* Mobile-First 5-Tab Bottom Navigation Bar */}
-      <nav className="fixed bottom-0 inset-x-0 z-40 backdrop-blur-xl bg-slate-950/90 border-t border-white/10">
+      <nav className="fixed bottom-0 inset-x-0 z-40 backdrop-blur-xl bg-slate-950/90 border-t border-white/10 safe-bottom">
         <div className="max-w-xl mx-auto px-2 h-16 grid grid-cols-5 gap-1">
           {[
             { id: 'dashboard', label: 'ホーム', icon: 'Home' },
@@ -2795,7 +3121,11 @@ root.render(<App />);
     console.error('Failed to boot Vamos! Quest:', err);
     const rootEl = document.getElementById('root');
     if (rootEl) {
-      rootEl.innerHTML = '<div style="padding:24px;color:#f87171;">アプリの起動中にエラーが発生しました: ' + err.message + '</div>';
+      const div = document.createElement('div');
+      div.style.cssText = 'padding:24px;color:#f87171;';
+      div.textContent = 'アプリの起動中にエラーが発生しました: ' + (err && err.message ? err.message : String(err));
+      rootEl.innerHTML = '';
+      rootEl.appendChild(div);
     }
   }
 })();

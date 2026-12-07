@@ -140,12 +140,11 @@
     }
 
     const primaryModel = String(modelId || DEFAULT_MODEL).trim() || DEFAULT_MODEL;
-    // フォールバック候補リスト（指定モデル -> 3.8-flash -> 3.5-flash -> 3.5-flash-lite）
     const candidateModels = Array.from(new Set([
       primaryModel,
-      'gemini-3.8-flash',
-      'gemini-3.5-flash',
-      'gemini-3.5-flash-lite'
+      DEFAULT_MODEL,
+      'gemini-2.5-flash',
+      'gemini-2.5-flash-lite'
     ]));
 
     const generationConfig = {
@@ -171,14 +170,18 @@
 
     let lastError = null;
     for (const targetModel of candidateModels) {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timeoutId = controller ? setTimeout(() => controller.abort(), 20000) : null;
       try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(trimmedKey)}`;
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent`;
         const res = await fetch(url, {
           method: 'POST',
           headers: {
-            'Content-Type': 'application/json'
+            'Content-Type': 'application/json',
+            'x-goog-api-key': trimmedKey
           },
-          body: JSON.stringify(body)
+          body: JSON.stringify(body),
+          ...(controller ? { signal: controller.signal } : {})
         });
 
         if (res.ok) {
@@ -199,16 +202,22 @@
         }
 
         lastError = new Error(`Gemini API エラー (${res.status} [${targetModel}]): ${errDetail || 'モデル名またはAPIキーを確認してください'}`);
-        // 404（モデル見つからない）や400/403のモデル非対応エラー等は次モデルへフォールバック
-        if (res.status === 404 || res.status === 403 || res.status === 429) {
+        // 400/403/404/429/503等は次モデルへフォールバック
+        if ([400, 403, 404, 429, 503].includes(res.status)) {
           console.warn(`Gemini model ${targetModel} failed (${res.status}), trying fallback...`);
           continue;
         } else {
           break;
         }
       } catch (err) {
-        lastError = err;
+        if (err && err.name === 'AbortError') {
+          lastError = new Error(`Gemini API タイムアウト (20秒 [${targetModel}]): 通信環境を確認してください。`);
+        } else {
+          lastError = err;
+        }
         console.warn(`Gemini model ${targetModel} network error, trying fallback...`, err);
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
       }
     }
 
@@ -262,11 +271,35 @@ ${userMessage}
 
 上記のユーザーの発言に対して、指定されたJSONフォーマットのみで返答を生成してください。`;
 
+    const roleplaySchema = {
+      type: 'OBJECT',
+      properties: {
+        ai_spanish: { type: 'STRING' },
+        ai_pronunciation: { type: 'STRING' },
+        ai_japanese: { type: 'STRING' },
+        coach_feedback: { type: 'STRING' },
+        suggested_replies: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              spanish: { type: 'STRING' },
+              pronunciation: { type: 'STRING' },
+              japanese: { type: 'STRING' }
+            },
+            required: ['spanish', 'pronunciation', 'japanese']
+          }
+        }
+      },
+      required: ['ai_spanish', 'ai_pronunciation', 'ai_japanese', 'coach_feedback', 'suggested_replies']
+    };
+
     const parsed = await callGeminiApi({
       apiKey,
       modelId,
       systemPrompt,
-      userPrompt
+      userPrompt,
+      responseSchema: roleplaySchema
     });
 
     const replies = Array.isArray(parsed.suggested_replies) && parsed.suggested_replies.length > 0
@@ -304,11 +337,31 @@ ${userMessage}
     const userPrompt = `知りたい日本語・表現：「${japaneseRequest}」
 この表現をスペイン現地で使えるフレーズに変換し、指定のJSONフォーマットのみで出力してください。chunksにはスペイン語フレーズをスペース区切りで分割した各単語の配列を入れてください。`;
 
+    const customPhraseSchema = {
+      type: 'OBJECT',
+      properties: {
+        spanish: { type: 'STRING' },
+        japanese: { type: 'STRING' },
+        pronunciation: { type: 'STRING' },
+        category: {
+          type: 'STRING',
+          enum: ['挨拶・基本', 'サッカー・交流', '食事・買い物', '移動・サバイバル']
+        },
+        chunks: {
+          type: 'ARRAY',
+          items: { type: 'STRING' }
+        },
+        tip: { type: 'STRING' }
+      },
+      required: ['spanish', 'japanese', 'pronunciation', 'category', 'chunks', 'tip']
+    };
+
     const parsed = await callGeminiApi({
       apiKey,
       modelId,
       systemPrompt,
-      userPrompt
+      userPrompt,
+      responseSchema: customPhraseSchema
     });
 
     const spanish = String(parsed.spanish || '').trim();
